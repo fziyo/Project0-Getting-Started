@@ -12,17 +12,21 @@ __global__ void matrixMultiplicationNaive(float* const matrixP, const float* con
 {
     // TODO 10a: Compute the P matrix global index for each thread along x and y dimentions.
     // Remember that each thread of the kernel computes the result of 1 unique element of P
-    unsigned px;
-    unsigned py;
+    unsigned px = blockIdx.x*blockDim.x+threadIdx.x;  // col
+    unsigned py = blockIdx.y*blockDim.y+threadIdx.y;    // row
 
     // TODO 10b: Check if px or py are out of bounds. If they are, return.
-
+    if (px >= sizeNY || py >= sizeMX)
+        return;
     // TODO 10c: Compute the dot product for the P element in each thread
     // This loop will be the same as the host loop
-    float dot = 0.0;
+    int dot = 0.0;
+    for (int k = 0; k < sizeXY; ++k) {
+        dot += matrixM[py * sizeXY + k] * matrixN[k * sizeNY + px];
+    }
 
     // TODO 10d: Copy dot to P matrix
-    // matrixP[] = dot;
+     matrixP[py * sizeNY +px] = dot;
 }
 
 int main(int argc, char *argv[])
@@ -31,19 +35,19 @@ int main(int argc, char *argv[])
     // Then try large multiple-block square matrix like 64x64 up to 2048x2048.
     // Then try square, non-power-of-two like 15x15, 33x33, 67x67, 123x123, and 771x771
     // Then try rectangles with powers of two and then non-power-of-two.
-    const unsigned sizeMX = 0;
-    const unsigned sizeXY = 0;
-    const unsigned sizeNY = 0;
+    const unsigned sizeMX = 64;
+    const unsigned sizeXY = 64;
+    const unsigned sizeNY = 64;
 
     // TODO 2: Allocate host 1D arrays for:
-    // matrixM[sizeMX, sizeXY]
+    // matrixM[sizeMX, sizeXY]    ==== row, col
     // matrixN[sizeXY, sizeNY]
     // matrixP[sizeMX, sizeNY]
     // matrixPGold[sizeMX, sizeNY]
-    float* matrixM;
-    float* matrixN;
-    float* matrixP;
-    float* matrixPGold;
+    float* matrixM = new float[sizeMX*sizeXY];
+    float* matrixN = new float[sizeXY * sizeNY];
+    float* matrixP = new float[sizeMX * sizeNY];
+    float* matrixPGold = new float[sizeMX * sizeNY];
 
     // LOOK: Setup random number generator and fill host arrays and the scalar a.
     std::random_device rd;
@@ -59,19 +63,28 @@ int main(int argc, char *argv[])
         matrixN[i] = dist(mt);
 
     // TODO 3: Compute "gold" reference standard
-    // for py -> 0 to sizeNY
-    //   for px -> 0 to sizeMX
-    //     initialize dot product accumulator
-    //     for k -> 0 to sizeXY
-    //       dot = m[k, px] * n[py, k]
-    //  matrixPGold[py, px] = dot
+    for (int y = 0; y < sizeMX; ++y) {  // row
+        for (int x = 0; x < sizeNY; ++x) {   // col
+            int dot = 0.0;
+            for (int k = 0; k < sizeXY; ++k) {
+                dot += matrixM[y * sizeXY + k] * matrixN[k * sizeNY + x];
+            }
+            matrixPGold[y*sizeNY+x] = dot;
+        }
+    }
 
     // Device arrays
     float *d_matrixM, *d_matrixN, *d_matrixP;
 
     // TODO 4: Allocate memory on the device for d_matrixM, d_matrixN, d_matrixP.
+    CUDA(cudaMalloc(&d_matrixM, sizeMX * sizeXY *sizeof(float)));
+    CUDA(cudaMalloc(&d_matrixN, sizeXY * sizeNY * sizeof(float)));
+    CUDA(cudaMalloc(&d_matrixP, sizeMX * sizeNY * sizeof(float)));
+
 
     // TODO 5: Copy array contents of M and N from the host (CPU) to the device (GPU)
+    CUDA(cudaMemcpy(d_matrixM, matrixM, sizeMX * sizeXY * sizeof(float), cudaMemcpyHostToDevice));
+    CUDA(cudaMemcpy(d_matrixN, matrixN, sizeXY * sizeNY * sizeof(float), cudaMemcpyHostToDevice));
 
     CUDA(cudaDeviceSynchronize());
 
@@ -86,14 +99,14 @@ int main(int argc, char *argv[])
     // Calculate number of blocks along X and Y in a 2D CUDA "grid" using divup
     // HINT: The shape of matrices has no impact on launch configuaration
     DIMS dims;
-    dims.dimBlock = dim3(1, 1, 1);
-    dims.dimGrid  = dim3(1, 1, 1);
+    dims.dimBlock = dim3(32, 32, 1);
+    dims.dimGrid  = dim3(divup(sizeNY, 32), divup(sizeMX, 32), 1);
 
     // TODO 7: Launch the matrix transpose kernel
-    // matrixMultiplicationNaive<<<>>>();
+     matrixMultiplicationNaive<<<dims.dimBlock, dims.dimGrid>>>(d_matrixP, d_matrixM, d_matrixN, sizeMX, sizeNY, sizeXY);
 
     // TODO 8: copy the answer back to the host (CPU) from the device (GPU)
-
+     CUDA(cudaMemcpy(matrixP, d_matrixP, sizeMX * sizeNY * sizeof(float), cudaMemcpyDeviceToHost));
     // LOOK: Use compareReferenceAndResult to check the result
     compareReferenceAndResult(matrixPGold, matrixP, sizeMX * sizeNY, 1e-3);
 
@@ -101,6 +114,9 @@ int main(int argc, char *argv[])
     ////////////////////////////////////////////////////////////
 
     // TODO 9: free device memory using cudaFree
+    cudaFree(d_matrixM);
+    cudaFree(d_matrixN);
+    cudaFree(d_matrixP);
 
     // free host memory
     delete[] matrixM;

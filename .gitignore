@@ -1,0 +1,18 @@
+# Visual Studio
+.vs/
+**/.vs/
+
+# Build directories
+build/
+**/build/
+
+# Compiled files
+*.obj
+*.o
+*.exe
+*.dll
+*.pdb
+
+# CUDA build artifacts
+*.cubin
+*.fatbin
